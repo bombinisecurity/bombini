@@ -26,7 +26,7 @@ nix = { version = "0.32.0", features = ["time", "fs"] }
 chrono = { version = "0.4.44", features = ["alloc"] }
 schemars = {version = "1.2.1", optional = true }
 lalrpop-util = {version = "0.23.1", features = ["lexer", "unicode"] }
-file-rotate = "0.8.0"
+file-rotate = "0.9.0"
 prometheus-client = "0.26.0"
 axum = "0.8.9"
 base64 = "0.23.0"
