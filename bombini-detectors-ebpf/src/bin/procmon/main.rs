@@ -809,7 +809,7 @@ fn try_fork(ctx: BtfTracePointContext, generic_event: &mut GenericEvent) -> Resu
     }
 
     let parent_proc = execve_find_parent(task);
-    let Some(parent_proc) = parent_proc else {
+    let Some(mut parent_proc) = parent_proc else {
         return Err(-1);
     };
     let proc_ptr = exec_map_get_init(tgid)?;
@@ -820,9 +820,31 @@ fn try_fork(ctx: BtfTracePointContext, generic_event: &mut GenericEvent) -> Resu
     };
     proc.start = generic_event.ktime;
     proc.pid = tgid;
+    proc.cloned = true;
+
+    let Event::ProcessClone((ref mut event_proc, ref mut event_parent)) = generic_event.event
+    else {
+        return Err(-1);
+    };
     unsafe {
+        event_parent.pid = (*parent_proc).pid;
+        event_parent.start = (*parent_proc).start;
+
         proc.ppid = (*parent_proc).pid;
         proc.tid = pid;
+        get_creds(proc, task)?;
+    }
+
+    // Check for clone parent case
+    let parent_task = co_re::task_struct::from_ptr(ctx.arg(0));
+    let ptgid = unsafe { core_read_kernel!(parent_task, tgid).ok_or(0i32)? as u32 };
+    if ptgid != proc.ppid
+        && let Some(parent_proc_ptr) = PROCMON_PROC_MAP.get_ptr(&ptgid)
+    {
+        parent_proc = parent_proc_ptr;
+    }
+
+    unsafe {
         bpf_probe_read_kernel_str_bytes(&(*parent_proc).filename as *const _, &mut proc.filename)
             .map_err(|_| -1i32)?;
         bpf_probe_read_kernel_str_bytes(
@@ -832,17 +854,8 @@ fn try_fork(ctx: BtfTracePointContext, generic_event: &mut GenericEvent) -> Resu
         .map_err(|_| -1i32)?;
         bpf_probe_read_kernel_buf(&(*parent_proc).args as *const _, &mut proc.args)
             .map_err(|_| -1i32)?;
-        get_creds(proc, task)?;
     }
-    proc.cloned = true;
-    let Event::ProcessClone((ref mut event_proc, ref mut event_parent)) = generic_event.event
-    else {
-        return Err(-1);
-    };
-    unsafe {
-        event_parent.pid = (*parent_proc).pid;
-        event_parent.start = (*parent_proc).start;
-    }
+
     util::copy_proc(proc, event_proc);
     Ok(0)
 }
